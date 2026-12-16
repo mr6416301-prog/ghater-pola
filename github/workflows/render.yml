@@ -1,0 +1,39 @@
+name: render
+on: workflow_dispatch
+jobs:
+  chunk:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        i: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 20}
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg unzip
+      - run: cat ghater.zip.part-* > ghater.zip && unzip -q ghater.zip
+      - run: cd story && npm install
+      - run: |
+          cd story
+          S=$(( ${{ matrix.i }} * 1500 )); E=$(( S + 1499 )); [ $E -gt 28673 ] && E=28673
+          npx remotion render src/index.ts Story out_${{ matrix.i }}.mp4 --frames=$S-$E --codec=h264 --crf=18 --muted
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chunk-${{ matrix.i }}
+          path: story/out_${{ matrix.i }}.mp4
+  merge:
+    needs: chunk
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg unzip
+      - run: cat ghater.zip.part-* > ghater.zip && unzip -q ghater.zip
+      - uses: actions/download-artifact@v4
+        with: {path: chunks}
+      - run: |
+          for i in $(seq 0 19); do echo "file 'chunks/chunk-$i/out_$i.mp4'" >> list.txt; done
+          ffmpeg -y -f concat -safe 0 -i list.txt -c copy video_only.mp4
+          ffmpeg -y -i video_only.mp4 -i story/public/voice.mp3 -i story/public/sfx.mp3 -filter_complex "[1:a][2:a]amix=inputs=2:duration=first:normalize=0[a]" -map 0:v -map "[a]" -c:v copy -c:a aac -b:a 192k -movflags +faststart final.mp4
+      - uses: actions/upload-artifact@v4
+        with: {name: final-video, path: final.mp4}
